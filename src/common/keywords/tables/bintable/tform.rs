@@ -16,16 +16,19 @@ use crate::{
 #[derive(Debug)]
 pub struct RepeatCountAndExtraChar {
   /// Repeat count
-  r: Option<u16>,
+  r: Option<u32>,
   /// Extra char (?)
   a: Option<u8>,
 }
 impl RepeatCountAndExtraChar {
-  fn new(r: Option<u16>, a: Option<u8>) -> Self {
+  fn new(r: Option<u32>, a: Option<u8>) -> Self {
     Self { r, a }
   }
-  pub fn with_r(mut self, r: u16) -> Self {
-    self.r = Some(r);
+  pub fn with_r(self, r: u16) -> Self {
+    self.with_repeat_count(u32::from(r))
+  }
+  pub fn with_repeat_count(mut self, count: u32) -> Self {
+    self.r = Some(count);
     self
   }
   pub fn with_a(mut self, a: u8) -> Self {
@@ -40,7 +43,7 @@ impl RepeatCountAndExtraChar {
       (Some(r), Some(a)) => format!("{}{}{}", r, letter as char, a as char),
     }
   }
-  pub fn repeat_count(&self) -> u16 {
+  pub fn repeat_count(&self) -> u32 {
     self.r.unwrap_or(1)
   }
 }
@@ -246,23 +249,20 @@ pub enum TFormValue {
 }
 
 impl TFormValue {
-  /*fn letter(&self) -> u8 {
+  /// Number of stored bytes in one row. For variable-length columns this
+  /// counts only the descriptor, since the array data are in the heap.
+  pub fn stored_byte_len(&self) -> u64 {
     match self {
-      Self::L(_) => b'L',
-      Self::X(_) => b'X',
-      Self::B(_) => b'B',
-      Self::I(_) => b'I',
-      Self::J(_) => b'J',
-      Self::K(_) => b'K',
-      Self::A(_) => b'A',
-      Self::E(_) => b'E',
-      Self::D(_) => b'D',
-      Self::C(_) => b'C',
-      Self::M(_) => b'M',
-      Self::P(_) => b'P',
-      Self::Q(_) => b'Q',
+      Self::X(x) => u64::from(x.repeat_count()).div_ceil(8),
+      Self::L(r) | Self::B(r) | Self::A(r) => u64::from(r.repeat_count()),
+      Self::I(r) => 2 * u64::from(r.repeat_count()),
+      Self::J(r) | Self::E(r) => 4 * u64::from(r.repeat_count()),
+      Self::K(r) | Self::D(r) | Self::C(r) => 8 * u64::from(r.repeat_count()),
+      Self::M(r) => 16 * u64::from(r.repeat_count()),
+      Self::P(p) => 8 * u64::from(p.is_repeat_count_eq_1()),
+      Self::Q(q) => 16 * u64::from(q.is_repeat_count_eq_1()),
     }
-  }*/
+  }
 }
 
 impl FromStr for TFormValue {
@@ -280,11 +280,12 @@ impl FromStr for TFormValue {
     let r = if il == 0 {
       None
     } else {
-      Some(s[..il].parse::<u16>().map_err(|_| layout_error())?)
+      Some(s[..il].parse::<u32>().map_err(|_| layout_error())?)
     };
     if main_dt == b'P' || main_dt == b'Q' {
       let heap_error = || new_unexpected_value("(\\d+)?[PQ][LXBIJKAEDCM](len)\\D?", s);
-      let is_r_1 = match r {
+      let repeat = r.map(u16::try_from).transpose().map_err(|_| heap_error())?;
+      let is_r_1 = match repeat {
         Some(1) => Some(true),
         Some(0) => Some(false),
         None => None,
@@ -317,20 +318,27 @@ impl FromStr for TFormValue {
         _ => return Err(layout_error()),
       };
       let rcec = RepeatCountAndExtraChar::new(r, a);
-      match bytes[il] {
-        b'L' => Ok(Self::L(rcec)),
-        b'X' => Ok(Self::X(rcec)),
-        b'B' => Ok(Self::B(rcec)),
-        b'I' => Ok(Self::I(rcec)),
-        b'J' => Ok(Self::J(rcec)),
-        b'K' => Ok(Self::K(rcec)),
-        b'A' => Ok(Self::A(rcec)),
-        b'E' => Ok(Self::E(rcec)),
-        b'D' => Ok(Self::D(rcec)),
-        b'C' => Ok(Self::C(rcec)),
-        b'M' => Ok(Self::M(rcec)),
-        _ => Err(new_unexpected_value("(\\d+)?[LXBIJKAEDCM]\\D?", s)),
+      let form = match main_dt {
+        b'L' => Self::L(rcec),
+        b'X' => Self::X(rcec),
+        b'B' => Self::B(rcec),
+        b'I' => Self::I(rcec),
+        b'J' => Self::J(rcec),
+        b'K' => Self::K(rcec),
+        b'A' => Self::A(rcec),
+        b'E' => Self::E(rcec),
+        b'D' => Self::D(rcec),
+        b'C' => Self::C(rcec),
+        b'M' => Self::M(rcec),
+        _ => return Err(layout_error()),
+      };
+      if form.stored_byte_len() > u64::from(u32::MAX) {
+        return Err(new_unexpected_value(
+          "fixed TFORM byte length representable in NAXIS1",
+          s,
+        ));
       }
+      Ok(form)
     }
   }
 }
@@ -416,7 +424,16 @@ mod tests {
 
   #[test]
   fn parses_tform_with_or_without_optional_suffix() {
-    for form in ["E", "32X", "0I", "1PE(123)", "QJ(10)", "12AB", "1PE(123)C"] {
+    for form in [
+      "E",
+      "32X",
+      "65536X",
+      "0I",
+      "1PE(123)",
+      "QJ(10)",
+      "12AB",
+      "1PE(123)C",
+    ] {
       assert_eq!(form.parse::<TFormValue>().unwrap().to_string(), form);
     }
     for (form, normalized) in [("E       ", "E"), ("1PE(12) ", "1PE(12)")] {
@@ -429,7 +446,6 @@ mod tests {
     for form in [
       "",
       "12",
-      "65536X",
       "PE(65536)",
       "PE(123",
       "PE()",
