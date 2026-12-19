@@ -50,6 +50,10 @@ use votable::{
   field::{ArraySize, Field as VOTField, Precision},
 };
 
+#[cfg(test)]
+#[path = "header_scaling_tests.rs"]
+mod scaling_tests;
+
 pub const XTENSION: Xtension = Xtension::BinTable;
 pub const BITPIX: BitPix = BitPix::U8;
 pub const NAXIS: NAxis = NAxis::new(2);
@@ -656,6 +660,8 @@ impl BinTableColumnHeader {
       .as_ref()
       .map(|z| z.zero())
       .unwrap_or(UIF64::F64(0.0));
+    let unscaled = scale == 1.0 && offset.is_0();
+    let stored_null = self.tnull.as_ref().map(TNull::col_null_value);
     self.tform.as_ref().map(|tform| match tform.tform_type() {
       // Logical (bool)
       TFormValue::L(rc) => {
@@ -684,7 +690,7 @@ impl BinTableColumnHeader {
 
       // Unsigned Byte (u8)
       // -- normal case
-      TFormValue::B(rc) if scale == 1.0 || offset.is_0() => match rc.repeat_count() {
+      TFormValue::B(rc) if unscaled => match rc.repeat_count() {
         0 => Schema::Empty(EmptySchema::UnsignedByte),
         1 => match &self.tnull {
           None => Schema::UnsignedByte,
@@ -728,10 +734,8 @@ impl BinTableColumnHeader {
       },
       // -- float using scale/offset
       TFormValue::B(rc) => {
-        let transform = ScaleOffset32::new(scale as f32, offset.as_f32());
-        if self.tnull.is_some() {
-          todo!("TNULL not yet supported in FloatFromByte / FloatArrayFromBytes");
-        }
+        let transform = ScaleOffset32::new(scale as f32, offset.as_f32())
+          .with_stored_null(stored_null);
         match rc.repeat_count() {
           0 => Schema::Empty(EmptySchema::Float),
           1 => Schema::FloatFromByte(transform),
@@ -743,7 +747,7 @@ impl BinTableColumnHeader {
 
       // Short integer (i16)
       // -- normal case
-      TFormValue::I(rc) if scale == 1.0 || offset.is_0() => match rc.repeat_count() {
+      TFormValue::I(rc) if unscaled => match rc.repeat_count() {
         0 => Schema::Empty(EmptySchema::Short),
         1 => match &self.tnull {
           None => Schema::Short,
@@ -784,10 +788,8 @@ impl BinTableColumnHeader {
       },
       // -- float using scale/offset
       TFormValue::I(rc) => {
-        let transform = ScaleOffset32::new(scale as f32, offset.as_f32());
-        if self.tnull.is_some() {
-          todo!("TNULL not yet supported in FloatFromShort / FloatArrayFromShort");
-        }
+        let transform = ScaleOffset32::new(scale as f32, offset.as_f32())
+          .with_stored_null(stored_null);
         match rc.repeat_count() {
           0 => Schema::Empty(EmptySchema::Float),
           1 => Schema::FloatFromShort(transform),
@@ -798,7 +800,7 @@ impl BinTableColumnHeader {
       }
       // Integer (i32)
       // -- normal case
-      TFormValue::J(rc) if scale == 1.0 || offset.is_0() => match rc.repeat_count() {
+      TFormValue::J(rc) if unscaled => match rc.repeat_count() {
         0 => Schema::Empty(EmptySchema::Int),
         1 => match &self.tnull {
           None => Schema::Int,
@@ -839,7 +841,8 @@ impl BinTableColumnHeader {
       },
       // -- double using scale/offset
       TFormValue::J(rc) => {
-        let transform = ScaleOffset64::new(scale, offset.as_f64());
+        let transform = ScaleOffset64::new(scale, offset.as_f64())
+          .with_stored_null(stored_null);
         match rc.repeat_count() {
           0 => Schema::Empty(EmptySchema::Double),
           1 => Schema::DoubleFromInt(transform),
@@ -849,7 +852,7 @@ impl BinTableColumnHeader {
         }
       }
       // Long integer (i64) -> should be float80 i computations.
-      TFormValue::K(rc) if scale == 1.0 || offset.is_0() => match rc.repeat_count() {
+      TFormValue::K(rc) if unscaled => match rc.repeat_count() {
         0 => Schema::Empty(EmptySchema::Long),
         1 => match &self.tnull {
           None => Schema::Long,
@@ -890,7 +893,8 @@ impl BinTableColumnHeader {
       },
       // -- double using scale/offset
       TFormValue::K(rc) => {
-        let transform = ScaleOffset64::new(scale, offset.as_f64());
+        let transform = ScaleOffset64::new(scale, offset.as_f64())
+          .with_stored_null(stored_null);
         match rc.repeat_count() {
           0 => Schema::Empty(EmptySchema::Double),
           1 => Schema::DoubleFromLong(transform), // Should be a float with 64 bits mantissa...
@@ -911,7 +915,7 @@ impl BinTableColumnHeader {
         }
       }
       // Float (f32)
-      TFormValue::E(rc) if scale == 1.0 || offset.is_0() => match rc.repeat_count() {
+      TFormValue::E(rc) if unscaled => match rc.repeat_count() {
         0 => Schema::Empty(EmptySchema::Float),
         1 => Schema::Float,
         len => Schema::FloatArray(ArrayParam::new(len as usize)),
@@ -927,7 +931,7 @@ impl BinTableColumnHeader {
         }
       }
       // Double (f64)
-      TFormValue::D(rc) if scale == 1.0 || offset.is_0() => match rc.repeat_count() {
+      TFormValue::D(rc) if unscaled => match rc.repeat_count() {
         0 => Schema::Empty(EmptySchema::Double),
         1 => Schema::Double,
         len => Schema::DoubleArray(ArrayParam::new(len as usize)),
