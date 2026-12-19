@@ -132,22 +132,26 @@ impl<'de, 'a> DeserializeSeed<'de> for FieldSchema {
       Schema::FloatFromFloat(p) => {
         de.deserialize_float_with_scale_offset(from, p.scale, p.offset, v)
       }
-      Schema::FloatFromByte(p) => {
-        de.deserialize_float_with_scale_offset_from_byte(from, p.scale, p.offset, v)
-      }
-      Schema::FloatFromShort(p) => {
-        de.deserialize_float_with_scale_offset_from_short(from, p.scale, p.offset, v)
-      }
+      Schema::FloatFromByte(p) => match p.stored_null.and_then(|null| u8::try_from(null).ok()) {
+        Some(null) => de.deserialize_opt_unsigned_byte(from, null, ScaledNullable32(p, v)),
+        None => de.deserialize_float_with_scale_offset_from_byte(from, p.scale, p.offset, v),
+      },
+      Schema::FloatFromShort(p) => match p.stored_null.and_then(|null| i16::try_from(null).ok()) {
+        Some(null) => de.deserialize_opt_short(from, null, ScaledNullable32(p, v)),
+        None => de.deserialize_float_with_scale_offset_from_short(from, p.scale, p.offset, v),
+      },
       Schema::Double => de.deserialize_double(from, v),
       Schema::DoubleFromDouble(p) => {
         de.deserialize_double_with_scale_offset(from, p.scale, p.offset, v)
       }
-      Schema::DoubleFromInt(p) => {
-        de.deserialize_double_with_scale_offset_from_int(from, p.scale, p.offset, v)
-      }
-      Schema::DoubleFromLong(p) => {
-        de.deserialize_double_with_scale_offset_from_long(from, p.scale, p.offset, v)
-      }
+      Schema::DoubleFromInt(p) => match p.stored_null.and_then(|null| i32::try_from(null).ok()) {
+        Some(null) => de.deserialize_opt_int(from, null, ScaledNullable64(p, v)),
+        None => de.deserialize_double_with_scale_offset_from_int(from, p.scale, p.offset, v),
+      },
+      Schema::DoubleFromLong(p) => match p.stored_null {
+        Some(null) => de.deserialize_opt_long(from, null, ScaledNullable64(p, v)),
+        None => de.deserialize_double_with_scale_offset_from_long(from, p.scale, p.offset, v),
+      },
       Schema::ComplexFloat => de.deserialize_complex_float(from, v),
       Schema::ComplexDouble => de.deserialize_complex_double(from, v),
       Schema::AsciiChar => de.deserialize_ascii_char(from, v),
@@ -186,20 +190,36 @@ impl<'de, 'a> DeserializeSeed<'de> for FieldSchema {
         p.scale_offset.offset,
         v,
       ),
-      Schema::FloatArrayFromBytes(p) => de.deserialize_float_with_scale_offset_from_byte_array(
-        p.array_params.len,
-        from,
-        p.scale_offset.scale,
-        p.scale_offset.offset,
-        v,
-      ),
-      Schema::FloatArrayFromShort(p) => de.deserialize_float_with_scale_offset_from_short_array(
-        p.array_params.len,
-        from,
-        p.scale_offset.scale,
-        p.scale_offset.offset,
-        v,
-      ),
+      Schema::FloatArrayFromBytes(p) => match p.scale_offset.stored_null.and_then(|null| u8::try_from(null).ok()) {
+        Some(null) => de.deserialize_opt_unsigned_byte_array(
+          p.array_params.len,
+          from,
+          null,
+          ScaledNullable32(&p.scale_offset, v),
+        ),
+        None => de.deserialize_float_with_scale_offset_from_byte_array(
+          p.array_params.len,
+          from,
+          p.scale_offset.scale,
+          p.scale_offset.offset,
+          v,
+        ),
+      },
+      Schema::FloatArrayFromShort(p) => match p.scale_offset.stored_null.and_then(|null| i16::try_from(null).ok()) {
+        Some(null) => de.deserialize_opt_short_array(
+          p.array_params.len,
+          from,
+          null,
+          ScaledNullable32(&p.scale_offset, v),
+        ),
+        None => de.deserialize_float_with_scale_offset_from_short_array(
+          p.array_params.len,
+          from,
+          p.scale_offset.scale,
+          p.scale_offset.offset,
+          v,
+        ),
+      },
       Schema::DoubleArray(p) => de.deserialize_double_array(p.len, from, v),
       Schema::DoubleArrayFromDouble(p) => de.deserialize_double_with_scale_offset_array(
         p.array_params.len,
@@ -208,20 +228,36 @@ impl<'de, 'a> DeserializeSeed<'de> for FieldSchema {
         p.scale_offset.offset,
         v,
       ),
-      Schema::DoubleArrayFromInt(p) => de.deserialize_double_with_scale_offset_from_int_array(
-        p.array_params.len,
-        from,
-        p.scale_offset.scale,
-        p.scale_offset.offset,
-        v,
-      ),
-      Schema::DoubleArrayFromLong(p) => de.deserialize_double_with_scale_offset_from_long_array(
-        p.array_params.len,
-        from,
-        p.scale_offset.scale,
-        p.scale_offset.offset,
-        v,
-      ),
+      Schema::DoubleArrayFromInt(p) => match p.scale_offset.stored_null.and_then(|null| i32::try_from(null).ok()) {
+        Some(null) => de.deserialize_opt_int_array(
+          p.array_params.len,
+          from,
+          null,
+          ScaledNullable64(&p.scale_offset, v),
+        ),
+        None => de.deserialize_double_with_scale_offset_from_int_array(
+          p.array_params.len,
+          from,
+          p.scale_offset.scale,
+          p.scale_offset.offset,
+          v,
+        ),
+      },
+      Schema::DoubleArrayFromLong(p) => match p.scale_offset.stored_null {
+        Some(null) => de.deserialize_opt_long_array(
+          p.array_params.len,
+          from,
+          null,
+          ScaledNullable64(&p.scale_offset, v),
+        ),
+        None => de.deserialize_double_with_scale_offset_from_long_array(
+          p.array_params.len,
+          from,
+          p.scale_offset.scale,
+          p.scale_offset.offset,
+          v,
+        ),
+      },
       Schema::ComplexFloatArray(p) => de.deserialize_complex_float_array(p.len, from, v),
       Schema::ComplexDoubleArray(p) => de.deserialize_complex_double_array(p.len, from, v),
       Schema::AsciiString(p) => de.deserialize_ascii_string_fixed_length(p.len, from, v),
@@ -429,10 +465,22 @@ impl<'de, 'a> DeserializeSeed<'de> for FieldSchema {
 pub struct ScaleOffset32 {
   scale: f32,
   offset: f32,
+  stored_null: Option<i64>,
 }
 impl ScaleOffset32 {
   pub fn new(scale: f32, offset: f32) -> Self {
-    Self { scale, offset }
+    Self {
+      scale,
+      offset,
+      stored_null: None,
+    }
+  }
+  pub(crate) fn with_stored_null(mut self, stored_null: Option<i64>) -> Self {
+    self.stored_null = stored_null;
+    self
+  }
+  fn scale_nullable(&self, value: Option<f32>) -> f32 {
+    value.map_or(f32::NAN, |raw| raw * self.scale + self.offset)
   }
   pub fn get_scale(&self) -> f32 {
     self.scale
@@ -449,16 +497,89 @@ impl ScaleOffset32 {
 pub struct ScaleOffset64 {
   scale: f64,
   offset: f64,
+  stored_null: Option<i64>,
 }
 impl ScaleOffset64 {
   pub fn new(scale: f64, offset: f64) -> Self {
-    Self { scale, offset }
+    Self {
+      scale,
+      offset,
+      stored_null: None,
+    }
+  }
+  pub(crate) fn with_stored_null(mut self, stored_null: Option<i64>) -> Self {
+    self.stored_null = stored_null;
+    self
+  }
+  fn scale_nullable(&self, value: Option<f64>) -> f64 {
+    value.map_or(f64::NAN, |raw| raw * self.scale + self.offset)
   }
   pub fn get_scale(&self) -> f64 {
     self.scale
   }
   pub fn get_offset(&self) -> f64 {
     self.offset
+  }
+}
+
+// Integer null sentinels must be tested before numeric conversion and scaling.
+// These adapters reuse the stored integer readers and the existing floating
+// visitors, which already represent missing floating values with NaN.
+struct ScaledNullable32<'a, V>(&'a ScaleOffset32, V);
+impl<V: Visitor> Visitor for ScaledNullable32<'_, V> {
+  type Value = V::Value;
+
+  fn visit_opt_u8(self, value: Option<u8>) -> Result<Self::Value, Error> {
+    self.1.visit_f32(self.0.scale_nullable(value.map(f32::from)))
+  }
+
+  fn visit_opt_u8_array<I>(self, values: I) -> Result<Self::Value, Error>
+  where
+    I: Iterator<Item = Option<u8>>,
+  {
+    let Self(scale, visitor) = self;
+    visitor.visit_f32_array(values.map(|value| scale.scale_nullable(value.map(f32::from))))
+  }
+
+  fn visit_opt_i16(self, value: Option<i16>) -> Result<Self::Value, Error> {
+    self.1.visit_f32(self.0.scale_nullable(value.map(f32::from)))
+  }
+
+  fn visit_opt_i16_array<I>(self, values: I) -> Result<Self::Value, Error>
+  where
+    I: Iterator<Item = Option<i16>>,
+  {
+    let Self(scale, visitor) = self;
+    visitor.visit_f32_array(values.map(|value| scale.scale_nullable(value.map(f32::from))))
+  }
+}
+
+struct ScaledNullable64<'a, V>(&'a ScaleOffset64, V);
+impl<V: Visitor> Visitor for ScaledNullable64<'_, V> {
+  type Value = V::Value;
+
+  fn visit_opt_i32(self, value: Option<i32>) -> Result<Self::Value, Error> {
+    self.1.visit_f64(self.0.scale_nullable(value.map(f64::from)))
+  }
+
+  fn visit_opt_i32_array<I>(self, values: I) -> Result<Self::Value, Error>
+  where
+    I: Iterator<Item = Option<i32>>,
+  {
+    let Self(scale, visitor) = self;
+    visitor.visit_f64_array(values.map(|value| scale.scale_nullable(value.map(f64::from))))
+  }
+
+  fn visit_opt_i64(self, value: Option<i64>) -> Result<Self::Value, Error> {
+    self.1.visit_f64(self.0.scale_nullable(value.map(|raw| raw as f64)))
+  }
+
+  fn visit_opt_i64_array<I>(self, values: I) -> Result<Self::Value, Error>
+  where
+    I: Iterator<Item = Option<i64>>,
+  {
+    let Self(scale, visitor) = self;
+    visitor.visit_f64_array(values.map(|value| scale.scale_nullable(value.map(|raw| raw as f64))))
   }
 }
 
