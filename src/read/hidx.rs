@@ -6,9 +6,9 @@ use std::{
   path::PathBuf,
 };
 
-use log::{debug, trace, warn};
-#[cfg(not(windows))]
-use memmap2::Advice;
+use log::{debug, trace};
+#[cfg(unix)]
+use {log::warn, memmap2::Advice};
 use memmap2::MmapOptions;
 
 use cdshealpix::nested::{
@@ -44,7 +44,7 @@ pub fn hcidx(
   // Prepare reading, creating a memory map
   let file = File::open(&input).map_err(new_io_err)?;
   let mmap = unsafe { MmapOptions::new().map(&file) }.map_err(new_io_err)?;
-  #[cfg(not(windows))]
+  #[cfg(unix)]
   if let Err(e) = mmap.advise(Advice::Sequential) {
     warn!(
       "Error advising for sequential read on file '{:?}': {}",
@@ -371,7 +371,7 @@ where
     let file = File::open(file_name).map_err(new_io_err)?;
     // Prepare reading, creating a memory map
     let mmap = unsafe { MmapOptions::new().map(&file) }.map_err(new_io_err)?;
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     if let Err(e) = mmap.advise(Advice::Sequential) {
       warn!(
         "Error advising for sequential read on file '{:?}': {}",

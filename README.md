@@ -15,6 +15,19 @@ It is used in:
 * the [fitstable](crates/cli) command line, possibly reaching more than **1.2 GB/s** in **BINTABLE to CSV** conversion
   (depending on the level of parallelism and I/O capabilities of the machine)
 
+WebAssembly
+-----------
+
+For `wasm32-unknown-unknown`, pass bytes from the host or browser to
+`read::slice::FitsBytes`. The HEALPix file-sorting and indexing APIs
+require native file mapping at runtime.
+
+The library cross-target check uses the default features:
+
+```sh
+cargo check -p fitstable --lib --target wasm32-unknown-unknown
+```
+
 Standalone
 ----------
 

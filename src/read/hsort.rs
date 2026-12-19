@@ -10,9 +10,9 @@ use std::{
   path::PathBuf,
 };
 
-use log::{debug, warn};
-#[cfg(not(windows))]
-use memmap2::Advice;
+use log::debug;
+#[cfg(unix)]
+use {log::warn, memmap2::Advice};
 use memmap2::{Mmap, MmapOptions};
 
 use crate::{
@@ -108,7 +108,7 @@ pub fn hsort_file(
 
   // Prepare reading, creating a memory map
   let mmap = unsafe { MmapOptions::new().map(&file)? };
-  #[cfg(not(windows))]
+  #[cfg(unix)]
   if let Err(e) = mmap.advise(Advice::Sequential) {
     warn!(
       "Error advising for sequential read on file '{:?}': {}",
@@ -335,7 +335,7 @@ pub fn hsort_files(
   // Prepare reading, creating a memory map
   let first_file = File::open(&first_file)?;
   let mmap = unsafe { MmapOptions::new().map(&first_file)? };
-  #[cfg(not(windows))]
+  #[cfg(unix)]
   if let Err(e) = mmap.advise(Advice::Sequential) {
     warn!(
       "Error advising for sequential read on file '{:?}': {}",
@@ -523,7 +523,7 @@ where
             Ok(mmap) => mmap,
             Err(e) => return Some(Err(e)),
           };
-          #[cfg(not(windows))]
+          #[cfg(unix)]
           if let Err(e) = mmap.advise(Advice::Sequential) {
             warn!(
               "Error advising for sequential read on file '{:?}': {}",
