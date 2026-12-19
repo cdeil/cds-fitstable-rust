@@ -755,7 +755,7 @@ impl Schema {
       | Self::NullableUnsignedByte { .. }
       | Self::FloatFromByte(_)
       | Self::AsciiChar => 1,
-      Self::Bits { n_bits } => (n_bits + 7) / 8,
+      Self::Bits { n_bits } => n_bits.div_ceil(8),
       Self::Short
       | Self::NullableShort { .. }
       | Self::UnsignedShort

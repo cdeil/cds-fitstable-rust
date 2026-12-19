@@ -34,7 +34,7 @@ use crate::{
     },
     read::{FixedFormatRead, KwrFormatRead, is_value_indicator},
   },
-  error::{Error, new_custom},
+  error::{Error, new_custom, new_unexpected_value},
   hdu::{
     HDUType,
     header::Header,
@@ -117,15 +117,19 @@ impl BinTableColumnHeader {
   /// Returns the VOTable arraysize of this field, given the data type length and TDISP
   #[cfg(feature = "vot")]
   pub fn to_arraysize(&self, len: usize) -> ArraySize {
-    match &self.tdim {
-      None => ArraySize::Fixed1D { size: len as u32 },
-      Some(tdim) => {
-        assert_eq!(len as u16, tdim.col_nbr());
-        ArraySize::FixedND {
-          sizes: tdim.dimensions().iter().map(|v| *v as u32).collect(),
-        }
+    if let Some(tdim) = &self.tdim {
+      let count = tdim
+        .dimensions()
+        .iter()
+        .try_fold(1_usize, |product, &axis| product.checked_mul(usize::from(axis)));
+      if count == Some(len) {
+        return ArraySize::FixedND {
+          sizes: tdim.dimensions().iter().map(|&axis| u32::from(axis)).collect(),
+        };
       }
+      warn!("TDIM{} dimensions do not match the TFORM repeat {}", tdim.col_nbr(), len);
     }
+    ArraySize::Fixed1D { size: len as u32 }
   }
 
   /// Compute the VOTable Field corresponding to this column.
@@ -419,37 +423,41 @@ impl BinTableColumnHeader {
 
     // No overwrite for column format
     if self.tform.is_none() {
-      let array_type = field
-        .arraysize
-        .as_ref()
-        .map(|array_size| match array_size {
-          ArraySize::Fixed1D { size } => {
-            Type::Fixed(RepeatCountAndExtraChar::default().with_r(*size as u16))
-          }
-          ArraySize::FixedND { sizes } => {
-            self.tdim = Some(tdim_value(sizes));
-            Type::Fixed(RepeatCountAndExtraChar::default().with_r(compute_size(sizes) as u16))
-          }
-          ArraySize::VariableWithUpperLimit1D { upper_limit } => Type::Var(*upper_limit as u16),
-          ArraySize::VariableWithUpperLimitND { sizes, upper_limit } => {
-            let mut sizes = sizes.clone();
-            sizes.push(*upper_limit);
-            self.tdim = Some(tdim_value(&sizes));
-            Type::Var(compute_size(&sizes) as u16)
-          }
-          ArraySize::Variable1D => {
-            warn!("Set variable length array upper size to the arbitrary 16!");
-            Type::Var(16_u16)
-          }
-          ArraySize::VariableND { sizes } => {
-            warn!("Set variable length array upper size to the arbitrary 16!");
-            let mut sizes = sizes.clone();
-            sizes.push(16);
-            self.tdim = Some(tdim_value(&sizes));
-            Type::Var(compute_size(&sizes) as u16)
-          }
-        })
-        .unwrap_or(Type::Fixed(RepeatCountAndExtraChar::default()));
+      let mut fixed_tdim = None;
+      let array_type = match field.arraysize.as_ref() {
+        Some(ArraySize::Fixed1D { size }) => {
+          Type::Fixed(RepeatCountAndExtraChar::default().with_repeat_count(*size))
+        }
+        Some(ArraySize::FixedND { sizes }) => {
+          let count = sizes.iter().try_fold(1_u32, |product, &axis| product.checked_mul(axis));
+          let axes = sizes.iter().copied().map(u16::try_from).collect::<Result<Vec<_>, _>>();
+          let (Some(count), Ok(axes)) = (count, axes) else {
+            warn!("VOTable field '{}' exceeds fixed FITS array dimensions", field.name);
+            return;
+          };
+          fixed_tdim = Some(TDim::new(n, axes.into()));
+          Type::Fixed(RepeatCountAndExtraChar::default().with_repeat_count(count))
+        }
+        Some(ArraySize::VariableWithUpperLimit1D { upper_limit }) => Type::Var(*upper_limit as u16),
+        Some(ArraySize::VariableWithUpperLimitND { sizes, upper_limit }) => {
+          let mut sizes = sizes.clone();
+          sizes.push(*upper_limit);
+          self.tdim = Some(tdim_value(&sizes));
+          Type::Var(compute_size(&sizes) as u16)
+        }
+        Some(ArraySize::Variable1D) => {
+          warn!("Set variable length array upper size to the arbitrary 16!");
+          Type::Var(16_u16)
+        }
+        Some(ArraySize::VariableND { sizes }) => {
+          warn!("Set variable length array upper size to the arbitrary 16!");
+          let mut sizes = sizes.clone();
+          sizes.push(16);
+          self.tdim = Some(tdim_value(&sizes));
+          Type::Var(compute_size(&sizes) as u16)
+        }
+        None => Type::Fixed(RepeatCountAndExtraChar::default()),
+      };
 
       // TODO: Add other ArraySize and set TDIM accordingly!
       let tform = match (&field.datatype, array_type) {
@@ -492,6 +500,13 @@ impl BinTableColumnHeader {
           )),
         ),
       };
+      if tform.tform_type().stored_byte_len() > u64::from(u32::MAX) {
+        warn!("VOTable field '{}' has a FITS width larger than NAXIS1", field.name);
+        return;
+      }
+      if let Some(tdim) = fixed_tdim {
+        self.tdim = Some(tdim);
+      }
       self.tform = Some(tform);
     }
     if self.tdisp.is_none() {
@@ -1448,6 +1463,21 @@ impl Header for BinTableHeaderWithColInfo {
         }
         _ => {}
       }
+    }
+    let stored_width: u64 = self
+      .cols
+      .iter()
+      .filter_map(|column| column.tform.as_ref())
+      .map(|form| form.tform_type().stored_byte_len())
+      .sum();
+    if stored_width > self.row_byte_size() as u64 {
+      return Err(new_unexpected_value(
+        format!(
+          "column widths fitting within NAXIS1 ({})",
+          self.row_byte_size()
+        ),
+        stored_width,
+      ));
     }
     Ok(())
   }
