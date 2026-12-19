@@ -269,68 +269,52 @@ impl FromStr for TFormValue {
   type Err = Error;
 
   fn from_str(s: &str) -> Result<Self, Self::Err> {
+    let s = s.trim_end_matches(' ');
     let bytes = s.as_bytes();
-    let il = bytes.partition_point(|s| s.is_ascii_digit());
+    let il = bytes
+      .iter()
+      .take_while(|byte| byte.is_ascii_digit())
+      .count();
+    let layout_error = || new_unexpected_value("(\\d+)?[LXBIJKAEDCM]\\D?", s);
+    let main_dt = *bytes.get(il).ok_or_else(layout_error)?;
     let r = if il == 0 {
       None
     } else {
-      // Should never return None since we tested for digit.
-      // The only possible problem comes from a value > u16::MAX_VALUE
-      String::from_utf8_lossy(&bytes[..il]).parse::<u16>().ok()
+      Some(s[..il].parse::<u16>().map_err(|_| layout_error())?)
     };
-    let main_dt = bytes[il];
     if main_dt == b'P' || main_dt == b'Q' {
-      let err = new_unexpected_value("(\\d+)?[PQ][LXBIJKAEDCM](len)\\D?", s);
+      let heap_error = || new_unexpected_value("(\\d+)?[PQ][LXBIJKAEDCM](len)\\D?", s);
       let is_r_1 = match r {
-        Some(1) => Ok(Some(true)),
-        Some(0) => Ok(Some(false)),
-        None => Ok(None),
-        Some(r) => Err(new_0_or_1_repeatcount(r)),
-      }?;
-      // +1 for datatype, +1 for '(', at least +1 for nbr, +1 for ')'
-      if il + 4 < bytes.len() {
-        // Parse data type
-        let array_dt = VariableLenghtArrayDataType::from_char(bytes[il + 1])?;
-        // Parse `(max_len)`
-        if bytes[il + 2] != b'(' {
-          return Err(err);
-        }
-        let bytes = &bytes[il + 3..];
-        let il = bytes.partition_point(|s| s.is_ascii_digit());
-        if il == 0 {
-          return Err(err);
-        }
-        // Unwrap is ok since we tested for digit.
-        // The only possible problem comes from a value > u16::MAX_VALUE
-        let max_len = String::from_utf8_lossy(&bytes[..il])
-          .parse::<u16>()
-          .unwrap();
-        if bytes[il] != b')' {
-          return Err(err);
-        }
-        // Parse extra char (if any)
-        let a = if il + 1 < bytes.len() {
-          None
-        } else {
-          Some(bytes[il + 1])
-        };
-        match main_dt {
-          b'P' => Ok(Self::P(VariableLenghtArrayInfo::new(
-            is_r_1, array_dt, max_len, a,
-          ))),
-          b'Q' => Ok(Self::Q(VariableLenghtArrayInfo::new(
-            is_r_1, array_dt, max_len, a,
-          ))),
-          _ => unreachable!(), // because we are inside "if main_dt == b'P' || main_dt == b'Q'"
-        }
+        Some(1) => Some(true),
+        Some(0) => Some(false),
+        None => None,
+        Some(r) => return Err(new_0_or_1_repeatcount(r)),
+      };
+      let [array_dt, b'(', rest @ ..] = &bytes[il + 1..] else {
+        return Err(heap_error());
+      };
+      let array_dt = VariableLenghtArrayDataType::from_char(*array_dt)?;
+      let end = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+      let max_len = str::from_utf8(&rest[..end])
+        .map_err(|_| heap_error())?
+        .parse::<u16>()
+        .map_err(|_| heap_error())?;
+      let a = match &rest[end..] {
+        [b')'] => None,
+        [b')', suffix] if suffix.is_ascii_alphabetic() => Some(*suffix),
+        _ => return Err(heap_error()),
+      };
+      let info = VariableLenghtArrayInfo::new(is_r_1, array_dt, max_len, a);
+      if main_dt == b'P' {
+        Ok(Self::P(info))
       } else {
-        Err(err)
+        Ok(Self::Q(info))
       }
     } else {
-      let a = if il + 1 < bytes.len() {
-        None
-      } else {
-        Some(bytes[il + 1])
+      let a = match &bytes[il + 1..] {
+        [] => None,
+        [suffix] if suffix.is_ascii_alphabetic() => Some(*suffix),
+        _ => return Err(layout_error()),
       };
       let rcec = RepeatCountAndExtraChar::new(r, a);
       match bytes[il] {
@@ -423,5 +407,37 @@ impl DynValueKwr for TFormn {
       self.value.to_string().as_str(),
       Some(comment.as_str()),
     )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::TFormValue;
+
+  #[test]
+  fn parses_tform_with_or_without_optional_suffix() {
+    for form in ["E", "32X", "0I", "1PE(123)", "QJ(10)", "12AB", "1PE(123)C"] {
+      assert_eq!(form.parse::<TFormValue>().unwrap().to_string(), form);
+    }
+    for (form, normalized) in [("E       ", "E"), ("1PE(12) ", "1PE(12)")] {
+      assert_eq!(form.parse::<TFormValue>().unwrap().to_string(), normalized);
+    }
+  }
+
+  #[test]
+  fn malformed_tform_returns_an_error() {
+    for form in [
+      "",
+      "12",
+      "65536X",
+      "PE(65536)",
+      "PE(123",
+      "PE()",
+      "PE(1)AB",
+      "3J3",
+      "PE(1)3",
+    ] {
+      assert!(form.parse::<TFormValue>().is_err(), "{form}");
+    }
   }
 }
